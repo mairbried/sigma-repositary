@@ -1,258 +1,184 @@
-# =========================
-# IMPORTI (bibliotēkas)
-# =========================
 from flask import Flask, render_template_string, request, redirect, session
-# Flask = web serveris
-# render_template_string = HTML ielikšana Python stringā
-# request = saņem datus no formas
-# redirect = pārsūta uz citu lapu
-# session = lietotāja login atmiņa
+import sqlite3
+import bcrypt
 
-import os
-# os = failu sistēmas darbi (faili, pārbaude vai eksistē)
-
-
-# =========================
-# FLASK APP IZVEIDE
-# =========================
 app = Flask(__name__)
-# izveido web aplikāciju
-
 app.secret_key = "secret123"
-# nepieciešams session (login sistēmai)
+
+DB = "inventars.db"
 
 
 # =========================
-# LIETOTĀJU FAILS
+# DATUBĀZE
 # =========================
-USER_FILE = "users.txt"
-# fails kur glabājas lietotāji (user,password)
+def db():
+    return sqlite3.connect(DB)
 
 
-# ja fails neeksistē → izveido tukšu
-if not os.path.exists(USER_FILE):
-    open(USER_FILE, "w").close()
+def init_db():
+    conn = db()
+    c = conn.cursor()
+
+    c.execute("""
+    CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE,
+        password TEXT,
+        blocked TEXT DEFAULT NULL
+    )
+    """)
+
+    c.execute("""
+    CREATE TABLE IF NOT EXISTS inventory (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
+        name TEXT,
+        amount INTEGER,
+        statuss TEXT,
+        FOREIGN KEY(user_id) REFERENCES users(id)
+    )
+    """)
+
+    conn.commit()
+    conn.close()
+
+
+init_db()
 
 
 # =========================
-# PAROLES DROŠĪBA
+# PAROLES NOTEIKUMI
 # =========================
 def parole_ok(p):
-    """
-    Funkcija pārbauda vai parole ir droša
-
-    NOTEIKUMI:
-    - vismaz 8 simboli
-    - vismaz 1 lielais burts
-    - vismaz 1 cipars
-    """
-
     if len(p) < 8:
-        return False  # par īsu
-
+        return False
     if not any(c.isupper() for c in p):
-        return False  # nav lielā burta
-
+        return False
     if not any(c.isdigit() for c in p):
-        return False  # nav cipara
-
-    return True  # parole ir ok
+        return False
+    return True
 
 
 # =========================
-# HTML (UI)
+# IELĀDĒ INVENTĀRU
+# =========================
+def load():
+    conn = db()
+    c = conn.cursor()
+
+    c.execute("""
+    SELECT id, name, amount, statuss
+    FROM inventory
+    WHERE user_id=?
+    """, (session["user_id"],))
+
+    rows = c.fetchall()
+    conn.close()
+
+    inv = []
+    for r in rows:
+        inv.append({
+            "id": r[0],
+            "name": r[1],
+            "amount": r[2],
+            "statuss": r[3]
+        })
+
+    return inv
+
+
+# =========================
+# HTML
 # =========================
 HTML = """
 <!DOCTYPE html>
 <html>
 <head>
 <title>Inventārs</title>
-
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-
 <style>
 body {
-    background: linear-gradient(135deg, #1e3c72, #2a5298);
-    color: white;
-    min-height: 100vh;
+    background: linear-gradient(135deg,#1e3c72,#2a5298);
+    color:white;
+    min-height:100vh;
 }
-
-.item {
-    background: rgba(255,255,255,0.1);
-    border-radius: 15px;
-    padding: 15px;
-    margin-bottom: 10px;
-    backdrop-filter: blur(10px);
+.item{
+    background:rgba(255,255,255,0.1);
+    border-radius:15px;
+    padding:15px;
+    margin-bottom:10px;
 }
 </style>
-
 </head>
-
 <body>
-
 <div class="container py-5">
-
 <h1 class="text-center">📦 Inventārs</h1>
 
-{% if not session.get("user") %}
-
-<!-- JA NAV LOGIN -->
+{% if not session.get("user_id") %}
 
 <div class="card bg-dark p-4 mb-3">
 <h3>Login</h3>
 <form method="post" action="/login">
-
 <input class="form-control my-2" name="user" placeholder="Lietotājs">
-<!-- input lauks lietotājam -->
-
 <input class="form-control my-2" name="pass" type="password" placeholder="Parole">
-<!-- parole -->
-
 <button class="btn btn-primary w-100">Login</button>
-<!-- poga kas sūta datus uz /login -->
 </form>
 </div>
 
 <div class="card bg-dark p-4">
 <h3>Reģistrācija</h3>
 <form method="post" action="/register">
-
 <input class="form-control my-2" name="user" placeholder="Lietotājs">
-<!-- lietotāja vārds -->
-
 <input class="form-control my-2" name="pass" type="password" placeholder="Parole">
-<!-- parole -->
-
 <button class="btn btn-success w-100">Reģistrēties</button>
 </form>
 </div>
 
 {% else %}
 
-<!-- JA IR LOGIN -->
-
 <div class="d-flex justify-content-between">
-<h3>Sveiks, {{session.user}}</h3>
-<!-- rāda lietotāja vārdu -->
-
+<h3>Sveiks, {{session.username}}</h3>
 <a href="/logout" class="btn btn-danger">Logout</a>
-<!-- izlogoties -->
 </div>
 
 <br>
 
-<!-- PIEVIENO INVENTĀRU -->
 <div class="card bg-dark p-3 mb-3">
 <form method="post">
-
-<input name="nosaukums" class="form-control my-2" placeholder="Nosaukums">
-<!-- preces nosaukums -->
-
-<input name="daudzums" class="form-control my-2" type="number" placeholder="Daudzums">
-<!-- preces daudzums -->
-
+<input name="name" class="form-control my-2" placeholder="Nosaukums">
+<input name="amount" class="form-control my-2" type="number" placeholder="Daudzums">
 <button class="btn btn-primary w-100">Pievienot</button>
 </form>
 </div>
 
-<!-- SARAKSTS -->
 {% for i in inventars %}
-
 <div class="item">
-
-<strong>{{i.nosaukums}}</strong>
-<!-- parāda nosaukumu -->
-
-<br>
-
-Daudzums: {{i.daudzums}}
-<!-- parāda daudzumu -->
-
-<br>
-
+<strong>{{i.name}}</strong><br>
+Daudzums: {{i.amount}}<br>
 <span class="badge bg-info">{{i.statuss}}</span>
-<!-- parāda statusu -->
 
 <br><br>
 
-<!-- STATUSA MAIŅA -->
-<a href="/status/{{loop.index0}}/pieejams" class="btn btn-success btn-sm">Pieejams</a>
-<a href="/status/{{loop.index0}}/aizņemts" class="btn btn-warning btn-sm">Aizņemts</a>
-<a href="/status/{{loop.index0}}/bojāts" class="btn btn-danger btn-sm">Bojāts</a>
+<a href="/status/{{i.id}}/pieejams" class="btn btn-success btn-sm">Pieejams</a>
+<a href="/status/{{i.id}}/aizņemts" class="btn btn-warning btn-sm">Aizņemts</a>
+<a href="/status/{{i.id}}/bojāts" class="btn btn-danger btn-sm">Bojāts</a>
 
 <br><br>
 
-<!-- DAUDZUMA MAIŅA -->
-<a href="/add/{{loop.index0}}" class="btn btn-success btn-sm">➕</a>
-<!-- palielina daudzumu -->
-
-<a href="/remove/{{loop.index0}}" class="btn btn-warning btn-sm">➖</a>
-<!-- samazina daudzumu -->
+<a href="/add/{{i.id}}" class="btn btn-success btn-sm">➕</a>
+<a href="/remove/{{i.id}}" class="btn btn-warning btn-sm">➖</a>
 
 <br><br>
 
-<a href="/delete/{{loop.index0}}" class="btn btn-outline-light btn-sm">Dzēst</a>
-<!-- izdzēš item -->
-
+<a href="/delete/{{i.id}}" class="btn btn-outline-light btn-sm">Dzēst</a>
 </div>
-
 {% endfor %}
 
 {% endif %}
-
 </div>
-
 </body>
 </html>
 """
-
-
-# =========================
-# FUNKCIJA: faila nosaukums
-# =========================
-def get_file():
-    """
-    Atgriež failu konkrētam lietotājam
-
-    piemērs:
-    janis → janis_inv.txt
-    """
-    return f"{session['user']}_inv.txt"
-
-
-# =========================
-# FUNKCIJA: ielādē datus
-# =========================
-def load():
-    inv = []  # tukšs saraksts
-
-    # pārbauda vai fails eksistē
-    if os.path.exists(get_file()):
-
-        with open(get_file()) as f:
-            for r in f:
-                parts = r.strip().split(",")
-
-                # sadala: nosaukums, daudzums, statuss
-                if len(parts) == 3:
-                    n, d, s = parts
-
-                    inv.append({
-                        "nosaukums": n,
-                        "daudzums": int(d),
-                        "statuss": s
-                    })
-
-    return inv
-
-
-# =========================
-# FUNKCIJA: saglabā datus
-# =========================
-def save(inv):
-    with open(get_file(), "w") as f:
-        for i in inv:
-            f.write(f"{i['nosaukums']},{i['daudzums']},{i['statuss']}\n")
 
 
 # =========================
@@ -260,55 +186,27 @@ def save(inv):
 # =========================
 @app.route("/", methods=["GET", "POST"])
 def home():
-    """
-    GET → rāda lapu
-    POST → pievieno jaunu item
-    """
-
-    if not session.get("user"):
+    if not session.get("user_id"):
         return render_template_string(HTML)
 
-    inv = load()
-
-    # ja pievieno jaunu item
     if request.method == "POST":
-        inv.append({
-            "nosaukums": request.form["nosaukums"],
-            "daudzums": int(request.form["daudzums"]),
-            "statuss": "pieejams"
-        })
-        save(inv)
+        conn = db()
+        c = conn.cursor()
 
-    return render_template_string(HTML, inventars=inv)
+        c.execute("""
+        INSERT INTO inventory (user_id, name, amount, statuss)
+        VALUES (?, ?, ?, ?)
+        """, (
+            session["user_id"],
+            request.form["name"],
+            int(request.form["amount"]),
+            "pieejams"
+        ))
 
+        conn.commit()
+        conn.close()
 
-# =========================
-# PIEVIENOT +1
-# =========================
-@app.route("/add/<int:id>")
-def add(id):
-    inv = load()
-
-    if 0 <= id < len(inv):
-        inv[id]["daudzums"] += 1  # palielina skaitu
-
-    save(inv)
-    return redirect("/")
-
-
-# =========================
-# NOŅEMT -1
-# =========================
-@app.route("/remove/<int:id>")
-def remove(id):
-    inv = load()
-
-    if 0 <= id < len(inv):
-        if inv[id]["daudzums"] > 0:
-            inv[id]["daudzums"] -= 1  # samazina skaitu
-
-    save(inv)
-    return redirect("/")
+    return render_template_string(HTML, inventars=load())
 
 
 # =========================
@@ -319,14 +217,31 @@ def login():
     u = request.form["user"]
     p = request.form["pass"]
 
-    # pārbauda visus user failā
-    with open(USER_FILE) as f:
-        for r in f:
-            user, pw = r.strip().split(",")
+    conn = db()
+    c = conn.cursor()
 
-            if u == user and p == pw:
-                session["user"] = u  # ielogojas
-                return redirect("/")
+    c.execute("""
+    SELECT id, username, password, blocked
+    FROM users
+    WHERE username=?
+    """, (u,))
+
+    user = c.fetchone()
+    conn.close()
+
+    if user:
+        user_id, username, stored_hash, blocked = user
+
+        if blocked:
+            return "Lietotājs bloķēts"
+
+        if bcrypt.checkpw(
+            p.encode("utf-8"),
+            stored_hash.encode("utf-8")
+        ):
+            session["user_id"] = user_id
+            session["username"] = username
+            return redirect("/")
 
     return "Nepareizi dati"
 
@@ -340,11 +255,26 @@ def register():
     p = request.form["pass"]
 
     if not parole_ok(p):
-        return "Parole nav droša!"
+        return "Parole nav droša"
 
-    with open(USER_FILE, "a") as f:
-        f.write(f"{u},{p}\n")
+    hashed = bcrypt.hashpw(
+        p.encode("utf-8"),
+        bcrypt.gensalt()
+    ).decode("utf-8")
 
+    conn = db()
+    c = conn.cursor()
+
+    try:
+        c.execute(
+            "INSERT INTO users (username, password) VALUES (?, ?)",
+            (u, hashed)
+        )
+        conn.commit()
+    except:
+        return "Lietotājs jau eksistē"
+
+    conn.close()
     return redirect("/")
 
 
@@ -353,21 +283,66 @@ def register():
 # =========================
 @app.route("/logout")
 def logout():
-    session.pop("user", None)  # izņem no atmiņas
+    session.clear()
     return redirect("/")
 
 
 # =========================
-# DZĒST
+# ADD
+# =========================
+@app.route("/add/<int:id>")
+def add(id):
+    conn = db()
+    c = conn.cursor()
+
+    c.execute("""
+    UPDATE inventory
+    SET amount = amount + 1
+    WHERE id=?
+    """, (id,))
+
+    conn.commit()
+    conn.close()
+
+    return redirect("/")
+
+
+# =========================
+# REMOVE
+# =========================
+@app.route("/remove/<int:id>")
+def remove(id):
+    conn = db()
+    c = conn.cursor()
+
+    c.execute("""
+    UPDATE inventory
+    SET amount = CASE
+        WHEN amount > 0 THEN amount - 1
+        ELSE 0
+    END
+    WHERE id=?
+    """, (id,))
+
+    conn.commit()
+    conn.close()
+
+    return redirect("/")
+
+
+# =========================
+# DELETE
 # =========================
 @app.route("/delete/<int:id>")
 def delete(id):
-    inv = load()
+    conn = db()
+    c = conn.cursor()
 
-    if 0 <= id < len(inv):
-        inv.pop(id)
+    c.execute("DELETE FROM inventory WHERE id=?", (id,))
 
-    save(inv)
+    conn.commit()
+    conn.close()
+
     return redirect("/")
 
 
@@ -376,16 +351,22 @@ def delete(id):
 # =========================
 @app.route("/status/<int:id>/<status>")
 def status(id, status):
-    inv = load()
+    conn = db()
+    c = conn.cursor()
 
-    if 0 <= id < len(inv):
-        inv[id]["statuss"] = status
+    c.execute("""
+    UPDATE inventory
+    SET statuss=?
+    WHERE id=?
+    """, (status, id))
 
-    save(inv)
+    conn.commit()
+    conn.close()
+
     return redirect("/")
 
 
 # =========================
-# START SERVER
+# START
 # =========================
 app.run(debug=True)
